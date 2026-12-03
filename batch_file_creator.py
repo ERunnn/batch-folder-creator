@@ -604,8 +604,11 @@ class App(tk.Tk):
         summary = f"\n完成：新建 {created} 个，跳过 {skipped} 个。"
         self._log(summary)
         self.open_btn.configure(state="normal")
-        self._last_created = made
-        self.undo_btn.configure(state="normal" if made else "disabled")
+        # 只有本次确实新建了才更新撤回记录；全部跳过时保留上一次可撤回的目录，
+        # 否则重复生成会把按钮熄灭，用户会以为「撤回没反应」
+        if made:
+            self._last_created = made
+        self.undo_btn.configure(state="normal" if self._last_created else "disabled")
         self._info("完成", summary)
 
     def _open_dir(self):
