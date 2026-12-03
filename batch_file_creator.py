@@ -932,8 +932,13 @@ class App(tk.Tk):
             col.pack(side="left", padx=12)
             path = _asset_path(img)
             if path:
-                # 两张码已在 assets/ 内预先统一为 200×200，直接读取即可等大显示
+                # 两张码在 assets/ 内均为 604×604 高清版（RGB，未做调色板量化），
+                # 不要再压成 200×200，会糊掉码中间的头像
                 photo = tk.PhotoImage(file=path)
+                # 屏幕放不下并排两张原图时，按整数倍缩小「显示」（源文件不变）
+                if (self.winfo_screenwidth() < photo.width() * 2 + 200
+                        or self.winfo_screenheight() < photo.height() + 240):
+                    photo = photo.subsample(2, 2)
                 self._feed_photos.append(photo)
                 pic = ttk.Label(col, image=photo)
             else:
