@@ -11,6 +11,8 @@ build/
 # 运行时数据：由 exe 自行生成，不入库
 templates.json
 dist/templates.json
+undo.json
+dist/undo.json
 
 # 临时预览图
 _*.png
