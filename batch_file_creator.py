@@ -51,7 +51,6 @@ TEXT    = "#1F2A37"
 MUTED   = "#78849A"
 ACCENT  = "#2B6CF6"
 ACCENT2 = "#1D57D6"
-OK      = "#0E9F6E"
 
 FONT   = ("Microsoft YaHei UI", 9)
 FONT_B = ("Microsoft YaHei UI", 9, "bold")
@@ -148,7 +147,6 @@ class App(tk.Tk):
             state="normal" if self._last_created else "disabled")
         self.rebuild_rows()
         self._refresh_template_list()
-        self._update_preview()         # 首屏即显示示例（原来要改动参数才出现）
         self._log("就绪：填好名称后点「生成文件夹」，建错了点「撤回上次」。")
         if self._last_created:
             self._log("上次生成的 %d 个文件夹仍可「撤回上次」。"
@@ -190,10 +188,9 @@ class App(tk.Tk):
         self.var_overwrite = tk.BooleanVar(value=False)
         self.var_template = tk.StringVar(value="— 选择模板 —")
 
-        # 数量/起始/格式 变化时，重建逐行列表 + 预览
+        # 数量/起始/格式 变化时，重建逐行列表
         for v in (self.var_count, self.var_start, self.var_format):
-            v.trace_add("write", lambda *_: (self.rebuild_rows(),
-                                             self._update_preview()))
+            v.trace_add("write", lambda *_: self.rebuild_rows())
 
     # ---------------- 界面 ----------------
     def _setup_style(self):
@@ -211,7 +208,6 @@ class App(tk.Tk):
         st.configure("TLabel", background=CARD, foreground=TEXT, font=FONT)
         st.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=FONT_S)
         st.configure("Head.TLabel", background=CARD, foreground=TEXT, font=FONT_B)
-        st.configure("Hint.TLabel", background=CARD, foreground=OK, font=FONT_S)
         st.configure("Prefix.TLabel", background=CARD, foreground=MUTED,
                      font=MONO, anchor="e")
 
@@ -332,25 +328,21 @@ class App(tk.Tk):
             ent.bind("<Return>", self._focus_first_name)
             ent.bind("<KP_Enter>", self._focus_first_name)
 
-        self.preview_var = tk.StringVar(value="")
-        ttk.Label(c2, textvariable=self.preview_var, style="Hint.TLabel").grid(
-            row=1, column=0, columnspan=7, sticky="w", pady=(5, 0))
-
-        pad_t = {"pady": (7, 0)}
+        pad_t = {"pady": (10, 0)}
         ttk.Label(c2, text="模板", style="Muted.TLabel").grid(
-            row=2, column=0, padx=(0, 6), sticky="w", **pad_t)
+            row=1, column=0, padx=(0, 6), sticky="w", **pad_t)
         self.template_cb = ttk.Combobox(c2, textvariable=self.var_template,
                                         state="readonly", width=15)
-        self.template_cb.grid(row=2, column=1, columnspan=3, sticky="w", **pad_t)
+        self.template_cb.grid(row=1, column=1, columnspan=3, sticky="w", **pad_t)
         self.template_cb.bind("<<ComboboxSelected>>", self._on_template_selected)
         # 第 4 列做弹性留白，把「保存 / 删除」推到卡片右侧，
         # 右边缘和下面的输入框对齐（不再缩在中间留一截空档）
         c2.columnconfigure(4, weight=1)
         ttk.Button(c2, text="保存", width=5,
                    command=self._save_current_as_template).grid(
-            row=2, column=5, sticky="e", padx=(0, 10), **pad_t)
+            row=1, column=5, sticky="e", padx=(0, 10), **pad_t)
         ttk.Button(c2, text="删除", width=5, command=self._delete_template).grid(
-            row=2, column=6, sticky="e", **pad_t)
+            row=1, column=6, sticky="e", **pad_t)
 
         # ---- 3) 文件夹名称（可滚动，吃掉剩余高度）----
         c3 = self._card(root, 2, pady=(0, 8))
@@ -551,8 +543,6 @@ class App(tk.Tk):
         # 否则之后再改数量会串回上一份配置里的旧名称
         self._names = [e.get() for e in self.name_entries]
 
-        self._update_preview()
-
     def _on_template_selected(self, *_):
         name = self.var_template.get()
         if not name or name == "— 选择模板 —":
@@ -589,7 +579,6 @@ class App(tk.Tk):
             self._names = [""] * len(self.name_entries)
             for ent in self.name_entries:
                 ent.delete(0, "end")
-            self._update_preview()
             self._info("已删除", f"模板「{name}」已删除，已填写的名称已清空。")
 
     # ---------------- 对话框（自绘，相对主窗口居中；Tk 的 messagebox 只会屏幕居中） ----------------
@@ -723,20 +712,6 @@ class App(tk.Tk):
 
     def _get_template(self) -> str:
         return FORMAT_MAP.get(self.var_format.get(), "{n}_")
-
-    def _update_preview(self):
-        tmpl = self._get_template()
-        try:
-            start = int(self.var_start.get() or "1")
-        except ValueError:
-            start = 1
-        sample = format_prefix(start, tmpl) + "项目名"
-        # 提示：模板里没有序号占位符时，序号不会变化
-        # 用前缀判断：{n:02d} 这类带格式说明的同样是有效占位符
-        if "{n" not in tmpl and "{cn" not in tmpl:
-            self.preview_var.set(f"{sample}  ⚠ 格式里没有 {{n}}，序号不会变化")
-        else:
-            self.preview_var.set(sample)
 
     # ---------------- 数量 / 起始的快捷操作 ----------------
     def _bump_count(self, delta: int):

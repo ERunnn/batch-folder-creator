@@ -43,11 +43,11 @@ app.var_template.set("素材归档")
 app._on_template_selected()          # 真实走一遍模板加载回填
 app.geometry("")                     # 行数变了，让窗口重新贴合内容高度
 app.update()
-# 回归检查：带格式的 {n:02d} 不应被误判为「缺少占位符」
-assert "格式里没有" not in app.preview_var.get(), app.preview_var.get()
+# 回归检查：模板回填后行数与格式都要对得上
+assert app.var_format.get() == "01_", app.var_format.get()
 assert [e.get() for e in app.name_entries] == [
     "AEP", "MP3", "MP4", "DNG", "OTH", "FIN"]
-print("模板回填校验通过；预览:", app.preview_var.get())
+print("模板回填校验通过；格式:", app.var_format.get())
 app.lift()
 app.focus_force()
 app.attributes("-topmost", True)
