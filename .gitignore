@@ -17,3 +17,6 @@ _*.png
 
 # 跑测工具证据目录（human-flow-tester 生成，体积大、不入版本库）
 hft-runs/
+
+# 本地构建工具（UPX，仅本机使用，不入库；放这里可让 build.bat 压出极限体积）
+tools/upx/

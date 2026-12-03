@@ -56,7 +56,7 @@ Windows 文件夹名非法字符（`" < > : / \ | ? *`）自动移除。
 
 ## 获取与运行
 
-- **直接用（推荐）**：从仓库下载 `dist/批量建文件夹.exe`，双击运行（约 6.5 MB，免安装）。把 exe 放在哪个目录，默认就在哪个目录建文件夹；`templates.json` 也跟着 exe 走
+- **直接用（推荐）**：从仓库下载 `dist/批量建文件夹.exe`，双击运行（约 5 MB，免安装）。把 exe 放在哪个目录，默认就在哪个目录建文件夹；`templates.json` 也跟着 exe 走
 - **跑源码**：`py -3.12 batch_file_creator.py`（需 Python 3.12 + tkinter）
 
 <details>
@@ -121,9 +121,9 @@ py -3.12 -m PyInstaller --onefile --windowed --clean --icon folder_plus.ico --ad
 
 ## 附录
 
-- **文件构成**：`batch_file_creator.py`（主程序，仅标准库 tkinter）、`dist/批量建文件夹.exe`（约 6.5 MB 成品）、`make_icon.py`（用 Pillow 生成 ICO）、`folder_plus.ico`（9 个尺寸 16–256px 图标）、`build.bat`（一键打包）、`批量建文件夹.spec`（极限精简构建配置：剔冗余模块 + 裁 Tcl 数据）、`docs/`（截图与可复跑截图脚本 `make_screenshot.py`）、`templates.json`（运行时生成的参数模板，随 exe 走）
-- **技术栈**：仅 Python 标准库 tkinter；PyInstaller 单文件、无控制台窗口；成品 `dist/批量建文件夹.exe` 约 6.5 MB（经 spec 精简：剔除未被调用的间接依赖、裁掉 Tcl 时区/多语言编码数据）；构建脚本 `build.bat` 调用 `批量建文件夹.spec`；图标由 `make_icon.py` 生成 `folder_plus.ico`
-- **实测过 / 没实测过**：纯函数断言（中文数字到 99、各预设、自定义串、非法字符清洗）、临时目录真实 mkdir、ICO 二进制 9 帧解析、`py_compile`、`docs/make_screenshot.py` 真实启动 GUI 抓图并含回填 / 预览断言均通过；2026-12-03 体积精简另做两组打包探针：Tcl/Tk 探针（Tk 8.6.15、72 个可用编码、`cp936`/`gb2312`/`utf-8` 存在、`clock` 可用）与 App 级探针（真实 `App` 实例跑首屏预览、分步改数量保留名称、模板载入、投喂弹窗读本地 200×200 收款码、真实生成目录）均通过，正式 exe 启动后 Windows 枚举到「批量建文件夹工具」窗口；人工交互手感（鼠标点击、滚轮、DPI 缩放）、exe 图标在任务栏 / 桌面显示、同类工具对比（仅网页检索）未经逐一实测
+- **文件构成**：`batch_file_creator.py`（主程序，仅标准库 tkinter）、`dist/批量建文件夹.exe`（约 5 MB 成品）、`make_icon.py`（用 Pillow 生成 ICO）、`folder_plus.ico`（9 个尺寸 16–256px 图标）、`build.bat`（一键打包）、`批量建文件夹.spec`（极限精简构建配置：剔冗余模块 + 裁 Tcl/Python 冗余编码与运行时数据 + UPX 压二进制）、`docs/`（截图与可复跑截图脚本 `make_screenshot.py`）、`templates.json`（运行时生成的参数模板，随 exe 走）
+- **技术栈**：仅 Python 标准库 tkinter；PyInstaller 单文件、无控制台窗口；成品 `dist/批量建文件夹.exe` 约 5 MB（spec 精简：剔除未被调用的间接依赖、裁掉 Tcl 时区/多语言编码与 Python 冗余编码模块，并用 UPX 压缩运行时二进制）；构建脚本 `build.bat` 调用 `批量建文件夹.spec`（若 `tools\upx\upx.exe` 存在则用 UPX 压二进制，否则自动降级到约 6.3 MB）；图标由 `make_icon.py` 生成 `folder_plus.ico`
+- **实测过 / 没实测过**：纯函数断言（中文数字到 99、各预设、自定义串、非法字符清洗）、临时目录真实 mkdir、ICO 二进制 9 帧解析、`py_compile`、`docs/make_screenshot.py` 真实启动 GUI 抓图并含回填 / 预览断言均通过；2026-12-03 体积精简（9.96→4.99 MB）另做探针验证：Tk 探针（Tk 8.6.15、可用编码含 `cp936`/`utf-8`、`clock` 可用）、App 级探针（真实 `App` 实例跑首屏预览、分步改数量保留名称、模板载入、投喂弹窗读本地 200×200 收款码、真实生成目录）在非 UPX 与 UPX 两种配置下均通过；正式 exe 启动后 Windows 枚举到「批量建文件夹工具」窗口。踩坑记录：`urllib`（`pathlib` 依赖）、`clock.tcl`、Python `encodings.cp437`（zipfile 解码 zip 条目名的默认编码）三者不可剔除；删除 `text.tcl`（即去掉运行日志窗口）实测仅省 9 KB，不值得牺牲功能；人工交互手感（鼠标点击、滚轮、DPI 缩放）、exe 图标在任务栏 / 桌面显示、同类工具对比（仅网页检索）未经逐一实测
 - **已知局限**：`cn_num` 仅 1–99，≥100 回退阿拉伯数字；名称清洗不查清单内重名，同名时后者被跳过；覆盖=确保存在而不清空；仅 Windows（`os.startfile` / `iconbitmap` / Windows 非法字符集）；`templates.json` 在只读目录保存会失败并弹错；模板无导入导出、无版本迁移
 - **同类工具**：[FolderMaker](https://github.com/fayaznaim/FolderMaker)（C# 单 exe，固定前缀加数字，无格式模板串 / 中文数字 / 参数模板）、[bulk-folder-creator](https://github.com/Harikumarthapa/bulk-folder-creator)（浏览器 Web 工具，导出 ZIP/.bat，不直接建目录）、[汇帮批量建文件夹](https://www.huibang168.com/createfile/detail/tWz9XuukLTcl) 等国产闭源工具、[Bulk Rename Utility](https://www.bulkrenameutility.co.uk/)（主业重命名）、PowerShell / Excel + .bat（系统自带，无界面）；2026-11-14 检索，**未逐一安装实测**
 - **许可**：代码 [MIT](LICENSE) · Copyright (c) 2026 Huang Yirun
@@ -133,7 +133,7 @@ py -3.12 -m PyInstaller --onefile --windowed --clean --icon folder_plus.ico --ad
 定位/受众：Windows 单文件 GUI，按「序号前缀 + 逐行填写名」批量建空文件夹搭项目骨架；面向个人项目目录规范化，无 CLI/库/API，入口 batch_file_creator.py 的 main() 直接起 Tk。
 差异1（可核实）：序号前缀是可编辑模板串，FORMAT_PRESETS 支持 {n}、{n:02d}、{cn} 中文数字与自定义串；检索到的同类 https://github.com/fayaznaim/FolderMaker 与 https://github.com/Harikumarthapa/bulk-folder-creator 多为固定前缀加数字或补零，此差异未经逐一安装实测。
 差异2（可核实）：名称清单是逐行 Entry 列表（rebuild_rows），非多行文本框粘贴；整套参数可存/载/删为命名模板（_collect_config / _apply_config，文件 templates.json，无内置预设）。
-技术：仅 Python 标准库 tkinter；PyInstaller 单文件且无控制台窗口；成品 dist/批量建文件夹.exe 约 6.5 MB（spec 精简：剔冗余间接依赖 + 裁 Tcl 时区与多语言编码，保留 urllib/clock.tcl 这两个硬依赖）；构建 build.bat 调 批量建文件夹.spec；图标 make_icon.py 生成 folder_plus.ico。
+技术：仅 Python 标准库 tkinter；PyInstaller 单文件且无控制台窗口；成品 dist/批量建文件夹.exe 约 5 MB（spec 精简：剔冗余间接依赖 + 裁 Tcl/Python 冗余编码与运行时数据 + UPX 压二进制；保留 urllib、clock.tcl、cp437、cp936 等硬依赖）；构建 build.bat 调 批量建文件夹.spec；图标 make_icon.py 生成 folder_plus.ico。
 已实测：纯函数断言、临时目录真实 mkdir、ICO 二进制 9 帧解析、py_compile 均通过；docs/make_screenshot.py 真实启动 GUI 并抓 docs/screenshot-templates.png，内含模板回填/预览断言；并修复预览把 {n:02d} 误判缺占位符的 bug。
 未验证：人工交互（鼠标点击、滚轮滚动、DPI 缩放）未经人手逐项验证；exe 图标在任务栏/桌面的显示效果未验证；同类工具对比仅基于网页检索。
 局限1：cn_num 仅 1..99，>=100 回退阿拉伯数字；sanitize 直接删非法字符且不检测清单内重名，同名时后项被跳过。
