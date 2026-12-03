@@ -480,8 +480,10 @@ class App(tk.Tk):
         self.rows_info.set(f"共 {count} 项 · 留空则只用序号")
         self.rows_canvas.configure(scrollregion=self.rows_canvas.bbox("all"))
         # 行数少时画布跟着变矮：3 行就只占 3 行的高度，不留大片空白；
-        # 行数多时才出现滚动条（不需要滚动时把滚动条藏掉，输入框更宽）
-        vis = max(3, min(count, 8))
+        # 行数多时才出现滚动条（不需要滚动时把滚动条藏掉，输入框更宽）。
+        # 上限 12：原来 8 会让第 9 行被按钮行挡住，看起来像「加到9被覆盖、
+        # 加到10只有9个」——其实数据一直在，只是可视区太矮。
+        vis = max(3, min(count, 12))
         self.rows_canvas.configure(height=vis * 33 + 4)
         # 滚动条按「实际有没有溢出」决定显隐（窗口被固定得比内容矮时也要能滚）
         self.update_idletasks()
@@ -913,13 +915,11 @@ class App(tk.Tk):
             col.pack(side="left", padx=12)
             path = _asset_path(img)
             if path:
-                # 两张码在 assets/ 内均为 604×604 高清版（RGB，未做调色板量化），
-                # 不要再压成 200×200，会糊掉码中间的头像
+                # assets 里是 400×400 的 RGB 高清码（未量化成 8 色，保住中间头像）。
+                # 显示固定缩到 200×200：弹窗尺寸不变，但源图高清、头像不发糊。
                 photo = tk.PhotoImage(file=path)
-                # 屏幕放不下并排两张原图时，按整数倍缩小「显示」（源文件不变）
-                if (self.winfo_screenwidth() < photo.width() * 2 + 200
-                        or self.winfo_screenheight() < photo.height() + 240):
-                    photo = photo.subsample(2, 2)
+                if photo.width() > 200:
+                    photo = photo.subsample(photo.width() // 200)
                 self._feed_photos.append(photo)
                 pic = ttk.Label(col, image=photo)
             else:
