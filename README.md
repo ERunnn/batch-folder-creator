@@ -58,7 +58,7 @@ Windows 文件夹名非法字符（`" < > : / \ | ? *`）自动移除。
 
 ## 获取与运行
 
-- **直接用（推荐）**：从仓库下载 `dist/批量建文件夹.exe`，双击运行（约 4.9 MB，免安装）。把 exe 放在哪个目录，默认就在哪个目录建文件夹；`templates.json`、`undo.json` 也跟着 exe 走
+- **直接用（推荐）**：从 [Releases 最新版](https://github.com/ERunnn/batch-folder-creator/releases/latest) 下载 `batch-folder-creator-v1.1.0.exe`（或从仓库下 `dist/批量建文件夹.exe`），双击运行（约 4.9 MB，免安装）。把 exe 放在哪个目录，默认就在哪个目录建文件夹；`templates.json`、`undo.json` 也跟着 exe 走
 - **跑源码**：`py -3.12 batch_file_creator.py`（需 Python 3.12 + tkinter）
 - **自检**：`批量建文件夹.exe --selftest out.txt`（或 `py -3.12 batch_file_creator.py --selftest out.txt`）在临时目录跑一遍生成 / 撤回 / 重启后撤回 / 非空保护 / 模板读写，结果写进 `out.txt`，不弹窗
 
