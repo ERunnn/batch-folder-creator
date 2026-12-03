@@ -259,6 +259,14 @@ class App(tk.Tk):
                lightcolor=[("active", "#F1F5F9")],
                foreground=[("active", TEXT)])
 
+        # 数量右侧的 − / + 小方按钮
+        st.configure("Step.TButton", background="#F2F5F9", foreground=TEXT,
+                     font=FONT_B, padding=(4, 2), relief="flat",
+                     bordercolor="#E3E9F2", focuscolor=CARD)
+        st.map("Step.TButton",
+               background=[("active", "#E6EDF7"), ("pressed", "#DCE6F5")],
+               foreground=[("active", ACCENT2)])
+
         st.configure("TCheckbutton", background=CARD, foreground=MUTED,
                      font=FONT_S, focuscolor=CARD, indicatorcolor="#FFFFFF")
         st.map("TCheckbutton",
@@ -299,15 +307,30 @@ class App(tk.Tk):
         # ---- 2) 命名规则 ----
         c2 = self._card(root, 1)
         ttk.Label(c2, text="数量", style="Muted.TLabel").grid(row=0, column=0, padx=(0, 6))
-        ttk.Entry(c2, textvariable=self.var_count, width=5,
-                  justify="center").grid(row=0, column=1)
-        ttk.Label(c2, text="起始", style="Muted.TLabel").grid(row=0, column=2, padx=(16, 6))
-        ttk.Entry(c2, textvariable=self.var_start, width=5,
-                  justify="center").grid(row=0, column=3)
-        ttk.Label(c2, text="格式", style="Muted.TLabel").grid(row=0, column=4, padx=(16, 6))
+        # 数量：− [ 5 ] + ，不用再打字
+        step = ttk.Frame(c2, style="Card.TFrame")
+        step.grid(row=0, column=1, sticky="w")
+        ttk.Button(step, text="−", width=2, style="Step.TButton",
+                   command=lambda: self._bump_count(-1)).pack(side="left")
+        self.count_entry = ttk.Entry(step, textvariable=self.var_count, width=3,
+                                     justify="center")
+        self.count_entry.pack(side="left", padx=2)
+        ttk.Button(step, text="+", width=2, style="Step.TButton",
+                   command=lambda: self._bump_count(1)).pack(side="left")
+
+        ttk.Label(c2, text="起始", style="Muted.TLabel").grid(row=0, column=2, padx=(12, 6))
+        self.start_entry = ttk.Entry(c2, textvariable=self.var_start, width=5,
+                                     justify="center")
+        self.start_entry.grid(row=0, column=3)
+        ttk.Label(c2, text="格式", style="Muted.TLabel").grid(row=0, column=4, padx=(12, 6))
         ttk.Combobox(c2, textvariable=self.var_format,
                      values=[d for d, _ in FORMAT_PRESETS],
                      state="readonly", width=9).grid(row=0, column=5, sticky="w")
+
+        # 输入数量 / 起始后按回车，直接跳到第一行名称，不用再摸鼠标
+        for ent in (self.count_entry, self.start_entry):
+            ent.bind("<Return>", self._focus_first_name)
+            ent.bind("<KP_Enter>", self._focus_first_name)
 
         self.preview_var = tk.StringVar(value="")
         ttk.Label(c2, textvariable=self.preview_var, style="Hint.TLabel").grid(
@@ -471,6 +494,10 @@ class App(tk.Tk):
         # 滚动条按「实际有没有溢出」决定显隐（窗口被固定得比内容矮时也要能滚）
         self.update_idletasks()
         self._sync_scrollbar()
+        # 行数变了就把窗口高度跟着调整，否则「改了数量却看不出反应」
+        if count != getattr(self, "_fitted_count", None):
+            self._fitted_count = count
+            self._fit_window()
 
     # ---------------- 模板存取（仅用户自建） ----------------
     def _load_templates(self) -> dict:
@@ -701,10 +728,34 @@ class App(tk.Tk):
         # 提示：模板里没有序号占位符时，序号不会变化
         # 用前缀判断：{n:02d} 这类带格式说明的同样是有效占位符
         if "{n" not in tmpl and "{cn" not in tmpl:
-            self.preview_var.set(
-                f"示例输出：{sample}（文件夹）  ⚠ 格式里没有 {{n}}，序号不会变化")
+            self.preview_var.set(f"{sample}  ⚠ 格式里没有 {{n}}，序号不会变化")
         else:
-            self.preview_var.set(f"示例输出：{sample}（文件夹）")
+            self.preview_var.set(sample)
+
+    # ---------------- 数量 / 起始的快捷操作 ----------------
+    def _bump_count(self, delta: int):
+        """− / + 按钮：按当前数量加减，越界就夹住。"""
+        try:
+            n = int(self.var_count.get() or "0")
+        except ValueError:
+            n = 0
+        n = max(0, min(999, n + delta))
+        self.var_count.set(str(n))
+        self.count_entry.focus_set()
+
+    def _focus_first_name(self, event=None):
+        """在数量 / 起始里按回车，焦点直接落到第一行名称。"""
+        if self.name_entries:
+            self.name_entries[0].focus_set()
+        return "break"
+
+    def _fit_window(self):
+        """行数变了以后，把窗口高度调到刚好放下列表（不超过屏幕可用高度）。"""
+        self.update_idletasks()
+        w = max(self.winfo_width(), self.winfo_reqwidth())
+        h = self.winfo_reqheight()
+        h = min(h, self.winfo_screenheight() - 90)
+        self.geometry(f"{w}x{h}")
 
     def _get_name_list(self) -> list:
         return [sanitize(e.get()) for e in self.name_entries]
