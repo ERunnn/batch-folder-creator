@@ -9,7 +9,7 @@
 界面流程：
   1) 选择目标文件夹（默认 exe 所在目录；不存在自动创建）
   2) 选择数量、起始序号
-  3) 选择【序号格式】（样式预设，如 1_ / 01- / 一、 / 第1章 等；或自定义模板串）
+  3) 选择【序号格式】（样式预设，如 1_ / 01- / 一、 / 第1章 等）
   4) 下方逐行列出 01- / 02- / 03- … ，每行右侧由你填写对应的文件夹名
      （留空则该项仅用序号，如 01-）
   5) 参数可存为用户模板（存于 exe 旁边的 templates.json，便携），无内置预设
@@ -26,7 +26,6 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 # 序号格式预设：下拉显示名 -> 模板串
 #   {n}   阿拉伯数字（可带格式如 {n:02d} 补零）
 #   {cn}  中文数字（一、二、三…）
-#   None  表示“自定义”，使用 self.var_custom_fmt 里的模板串
 FORMAT_PRESETS = [
     ("1_",   "{n}_"),
     ("1-",   "{n}-"),
@@ -38,10 +37,8 @@ FORMAT_PRESETS = [
     ("一、", "{cn}、"),
     ("第1章 ", "第{n}章 "),
     ("(1) ", "({n}) "),
-    ("自定义…", None),
 ]
 FORMAT_MAP = {disp: tmpl for disp, tmpl in FORMAT_PRESETS}
-CUSTOM_LABEL = "自定义…"
 
 
 def sanitize(text: str) -> str:
@@ -124,7 +121,6 @@ class App(tk.Tk):
         self._build_vars()
         self._build_ui()
         self._set_icon()
-        self._on_format_change()      # 初始化自定义框状态
         self.rebuild_rows()
         self._refresh_template_list()
         self._update_preview()         # 首屏即显示示例（原来要改动参数才出现）
@@ -160,16 +156,13 @@ class App(tk.Tk):
         self.var_start = tk.StringVar(value="1")
         # 序号格式：下拉显示名
         self.var_format = tk.StringVar(value="1_")
-        self.var_custom_fmt = tk.StringVar(value="{n:02d}-")    # 自定义模板串
         self.var_overwrite = tk.BooleanVar(value=False)
         self.var_template = tk.StringVar(value="— 选择模板 —")
 
-        # 数量/起始/格式/自定义串 变化时，重建逐行列表 + 预览
-        for v in (self.var_count, self.var_start, self.var_format,
-                  self.var_custom_fmt):
+        # 数量/起始/格式 变化时，重建逐行列表 + 预览
+        for v in (self.var_count, self.var_start, self.var_format):
             v.trace_add("write", lambda *_: (self.rebuild_rows(),
                                              self._update_preview()))
-        self.var_format.trace_add("write", lambda *_: self._on_format_change())
 
     # ---------------- 界面 ----------------
     def _build_ui(self):
@@ -194,16 +187,12 @@ class App(tk.Tk):
         ttk.Entry(frm, textvariable=self.var_start, width=12).grid(
             row=1, column=3, sticky="w", **pad)
 
-        # 3) 序号格式（样式预设）+ 自定义模板串
+        # 3) 序号格式（样式预设）
         ttk.Label(frm, text="序号格式：").grid(row=2, column=0, sticky="w", **pad)
         ttk.Combobox(frm, textvariable=self.var_format,
                      values=[d for d, _ in FORMAT_PRESETS],
                      state="readonly", width=12).grid(
             row=2, column=1, sticky="w", **pad)
-        ttk.Label(frm, text="自定义模板：").grid(row=2, column=2, sticky="w", **pad)
-        self.custom_entry = ttk.Entry(frm, textvariable=self.var_custom_fmt,
-                                      state="disabled")
-        self.custom_entry.grid(row=2, column=3, sticky="ew", **pad)
 
         # 4) 实时示例
         self.preview_var = tk.StringVar(value="")
@@ -350,7 +339,6 @@ class App(tk.Tk):
             "count": int(self.var_count.get() or 0),
             "start": int(self.var_start.get() or 1),
             "format": self.var_format.get(),
-            "custom_fmt": self.var_custom_fmt.get(),
             "overwrite": self.var_overwrite.get(),
             "names": [e.get() for e in self.name_entries],
         }
@@ -362,7 +350,6 @@ class App(tk.Tk):
         self.var_overwrite.set(bool(tpl.get("overwrite", False)))
         self.var_format.set(tpl.get("format", "1_")
                             if tpl.get("format") in FORMAT_MAP else "1_")
-        self.var_custom_fmt.set(tpl.get("custom_fmt", "{n:02d}-"))
 
         self.rebuild_rows()
         names = tpl.get("names") or []
@@ -374,7 +361,6 @@ class App(tk.Tk):
         # 否则之后再改数量会串回上一份配置里的旧名称
         self._names = [e.get() for e in self.name_entries]
 
-        self._on_format_change()
         self._update_preview()
 
     def _on_template_selected(self, *_):
@@ -505,15 +491,8 @@ class App(tk.Tk):
         if d:
             self.var_dir.set(d)
 
-    def _on_format_change(self, *_):
-        state = "normal" if self.var_format.get() == CUSTOM_LABEL else "disabled"
-        self.custom_entry.configure(state=state)
-
     def _get_template(self) -> str:
-        disp = self.var_format.get()
-        if disp == CUSTOM_LABEL:
-            return self.var_custom_fmt.get()
-        return FORMAT_MAP.get(disp, "{n}_")
+        return FORMAT_MAP.get(self.var_format.get(), "{n}_")
 
     def _update_preview(self):
         tmpl = self._get_template()
