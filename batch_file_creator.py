@@ -320,10 +320,14 @@ class App(tk.Tk):
                                         state="readonly", width=15)
         self.template_cb.grid(row=2, column=1, columnspan=3, sticky="w", **pad_t)
         self.template_cb.bind("<<ComboboxSelected>>", self._on_template_selected)
-        ttk.Button(c2, text="保存", command=self._save_current_as_template).grid(
-            row=2, column=4, sticky="w", padx=(10, 0), **pad_t)
-        ttk.Button(c2, text="删除", command=self._delete_template).grid(
-            row=2, column=5, sticky="w", padx=(6, 0), **pad_t)
+        # 第 4 列做弹性留白，把「保存 / 删除」推到卡片右侧，
+        # 右边缘和下面的输入框对齐（不再缩在中间留一截空档）
+        c2.columnconfigure(4, weight=1)
+        ttk.Button(c2, text="保存", width=5,
+                   command=self._save_current_as_template).grid(
+            row=2, column=5, sticky="e", padx=(0, 10), **pad_t)
+        ttk.Button(c2, text="删除", width=5, command=self._delete_template).grid(
+            row=2, column=6, sticky="e", **pad_t)
 
         # ---- 3) 文件夹名称（可滚动，吃掉剩余高度）----
         c3 = self._card(root, 2, pady=(0, 8))
@@ -372,7 +376,7 @@ class App(tk.Tk):
         ttk.Label(c4, text="运行日志", style="Muted.TLabel").grid(
             row=0, column=0, sticky="w", pady=(0, 4))
         self.log = tk.Text(c4, height=4, width=1, state="disabled", bd=0,
-                           bg="#F7F9FC", fg="#4A5567", font=MONO, padx=8, pady=6,
+                           bg="#F7F9FC", fg="#4A5567", font=FONT, padx=8, pady=6,
                            wrap="char", highlightthickness=0, insertwidth=0,
                            relief="flat", cursor="arrow")
         self.log.grid(row=1, column=0, sticky="ew")
@@ -383,11 +387,19 @@ class App(tk.Tk):
         # 否则 Entry 的 fill=x 会把内容撑出卡片右边界。
         self.rows_canvas.itemconfig(self.rows_window, width=event.width)
         self.rows_frame.configure(width=event.width)
-        self._sync_scrollbar()
+        self._sync_scrollbar(event.height)
 
-    def _sync_scrollbar(self):
-        """按「内容是否真的溢出」显示 / 隐藏滚动条（窗口变高变矮都跟着变）。"""
-        need = self.rows_frame.winfo_reqheight() > self.rows_canvas.winfo_height()
+    def _sync_scrollbar(self, height=None):
+        """按内容高度决定滚动条显隐。
+
+        高度不能用 rows_frame.winfo_reqheight()：画布刚被 resize 时该值会短暂变回 1，
+        会导致「刚显示出来的滚动条立刻被收回」的抖动（10 行时表现为根本没有滑条）。
+        改成逐行累加各自的请求高度，值是稳定的。
+        """
+        h = self.rows_canvas.winfo_height() if height is None else height
+        content = sum(r.winfo_reqheight() + 4
+                      for r in self.rows_frame.winfo_children())
+        need = content > h
         shown = bool(self.rows_scroll.grid_info())
         if need and not shown:
             self.rows_scroll.grid()
@@ -430,15 +442,19 @@ class App(tk.Tk):
             count = 0
         tmpl = self._get_template()
 
-        for i in range(count):
-            n = start + i
-            prefix = format_prefix(n, tmpl)
+        # 先把这一批的编号算出来：标签宽度按最长那个编号走，编号短时输入框整体左移
+        prefixes = [format_prefix(start + i, tmpl) for i in range(count)]
+        self._prefix_width = max((len(p) for p in prefixes), default=1)
+
+        for i, prefix in enumerate(prefixes):
             row = ttk.Frame(self.rows_frame, style="Card.TFrame")
             row.grid(row=i, column=0, sticky="ew", pady=2)
             row.columnconfigure(1, weight=1)
-            # 序号前缀定宽右对齐：不同位数 / 中文数字也能和输入框对齐
-            ttk.Label(row, text=prefix, style="Prefix.TLabel", width=6).grid(
-                row=0, column=0, sticky="e", padx=(2, 8))
+            # 序号前缀右对齐，宽度跟着当前最长编号走（"1_" 占 2 格、"第10章 " 占 6 格），
+            # 这样编号和输入框之间不会因为固定留白显得隔得很远
+            ttk.Label(row, text=prefix, style="Prefix.TLabel",
+                      width=self._prefix_width).grid(
+                row=0, column=0, sticky="e", padx=(0, 6))
             ent = ttk.Entry(row)
             if i < len(self._names):
                 ent.insert(0, self._names[i])
