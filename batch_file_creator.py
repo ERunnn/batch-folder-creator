@@ -119,6 +119,7 @@ class App(tk.Tk):
         # 避免分步修改「数量」时中间态重建把已填内容丢掉
         self.name_entries = []
         self._names = []
+        self._last_created = []        # 最近一次生成实际新建的绝对路径，供「撤回」用
 
         self._build_vars()
         self._build_ui()
@@ -249,9 +250,12 @@ class App(tk.Tk):
         btn_row.grid(row=8, column=0, columnspan=4, sticky="ew", pady=6)
         ttk.Button(btn_row, text="生成", command=self._generate).pack(
             side="left", padx=(0, 8))
+        self.undo_btn = ttk.Button(btn_row, text="撤回上次",
+                                   command=self._undo_generate, state="disabled")
+        self.undo_btn.pack(side="left")
         self.open_btn = ttk.Button(btn_row, text="打开目标文件夹",
                                    command=self._open_dir, state="disabled")
-        self.open_btn.pack(side="left")
+        self.open_btn.pack(side="left", padx=(8, 0))
         # 投喂作者入口（仿同作者其他项目的常驻按钮，README 不体现）
         feed_btn = ttk.Button(btn_row, text="投喂作者 (๑´ㅂ`๑)",
                               command=self._open_feed_dialog)
@@ -332,7 +336,7 @@ class App(tk.Tk):
                 json.dump(data, f, ensure_ascii=False, indent=2)
             return True
         except Exception as e:
-            messagebox.showerror("保存失败", f"无法写入模板文件：\n{e}")
+            self._error("保存失败", f"无法写入模板文件：\n{e}")
             return False
 
     def _refresh_template_list(self):
@@ -391,20 +395,109 @@ class App(tk.Tk):
         if self._save_templates(data):
             self._refresh_template_list()
             self.var_template.set(name)
-            messagebox.showinfo("已保存", f"模板「{name}」已保存。")
+            self._info("已保存", f"模板「{name}」已保存。")
 
     def _delete_template(self):
         name = self.var_template.get()
         if not name or name == "— 选择模板 —":
-            messagebox.showwarning("提示", "请先在下拉框选择一个要删除的模板。")
+            self._warn("提示", "请先在下拉框选择一个要删除的模板。")
             return
-        if not messagebox.askyesno("确认", f"确定删除模板「{name}」？"):
+        if not self._confirm("确认", f"确定删除模板「{name}」？"):
             return
         data = self._load_templates()
         data.pop(name, None)
         if self._save_templates(data):
             self._refresh_template_list()
-            messagebox.showinfo("已删除", f"模板「{name}」已删除。")
+            self._info("已删除", f"模板「{name}」已删除。")
+
+    # ---------------- 对话框（自绘，相对主窗口居中；Tk 的 messagebox 只会屏幕居中） ----------------
+    def _dialog(self, title, message, kind="info", ask=False):
+        dlg = tk.Toplevel(self)
+        dlg.withdraw()
+        dlg.title(title)
+        dlg.transient(self)
+        dlg.resizable(False, False)
+        try:
+            if getattr(sys, "frozen", False):
+                dlg.iconbitmap(sys.executable)
+            else:
+                ico = os.path.join(self.base_dir, "folder_plus.ico")
+                if os.path.exists(ico):
+                    dlg.iconbitmap(ico)
+        except Exception:
+            pass
+
+        colors = {"info": "#0a66c2", "warn": "#b26a00", "error": "#c62828", "ask": "#0a66c2"}
+        syms = {"info": "i", "warn": "!", "error": "×", "ask": "?"}
+        color = colors.get(kind, "#0a66c2")
+        sym = syms.get(kind, "i")
+
+        try:
+            bg = self.cget("background") or "#f3f3f3"
+        except Exception:
+            bg = "#f3f3f3"
+
+        outer = tk.Frame(dlg, bg=bg, padx=18, pady=14)
+        outer.pack(fill="both", expand=True)
+
+        row = tk.Frame(outer, bg=bg)
+        row.pack(fill="x")
+
+        c = tk.Canvas(row, width=38, height=38, bg=bg, highlightthickness=0)
+        c.pack(side="left", padx=(0, 12))
+        c.create_oval(2, 2, 36, 36, fill=color, outline=color)
+        c.create_text(19, 19, text=sym, fill="white",
+                      font=("Segoe UI", 14, "bold"))
+
+        tk.Label(row, text=message, bg=bg, justify="left", wraplength=340,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", anchor="w")
+
+        btns = tk.Frame(outer, bg=bg)
+        btns.pack(fill="x", pady=(14, 0))
+        res = {"ok": False}
+
+        def _ok(_evt=None):
+            res["ok"] = True
+            dlg.destroy()
+
+        if ask:
+            ttk.Button(btns, text="是", width=8, command=_ok).pack(
+                side="right", padx=(8, 0))
+            ttk.Button(btns, text="否", width=8, command=dlg.destroy).pack(
+                side="right")
+        else:
+            ttk.Button(btns, text="确定", width=8, command=dlg.destroy).pack(
+                side="right")
+
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.bind("<Return>", lambda e: _ok() if ask else dlg.destroy())
+
+        # 相对主窗口居中，并保证不越出屏幕
+        dlg.update_idletasks()
+        w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+        px = self.winfo_rootx() + (self.winfo_width() - w) // 2
+        py = self.winfo_rooty() + (self.winfo_height() - h) // 2
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        px = max(0, min(px, sw - w))
+        py = max(0, min(py, sh - h))
+        dlg.geometry(f"+{px}+{py}")
+        dlg.deiconify()
+        dlg.grab_set()
+        dlg.focus_set()
+        dlg.wait_window()
+        return res["ok"]
+
+    def _info(self, title, msg):
+        self._dialog(title, msg, "info")
+
+    def _error(self, title, msg):
+        self._dialog(title, msg, "error")
+
+    def _warn(self, title, msg):
+        self._dialog(title, msg, "warn")
+
+    def _confirm(self, title, msg):
+        return self._dialog(title, msg, "ask", ask=True)
 
     # ---------------- 交互 ----------------
     def _browse(self):
@@ -465,15 +558,15 @@ class App(tk.Tk):
         try:
             os.makedirs(folder, exist_ok=True)
         except Exception as e:
-            messagebox.showerror("文件夹错误", f"无法创建/访问目标文件夹：\n{e}")
+            self._error("文件夹错误", f"无法创建/访问目标文件夹：\n{e}")
             return
 
         targets = self._build_targets()
         if targets is None:
-            messagebox.showerror("参数错误", "起始序号必须为整数。")
+            self._error("参数错误", "起始序号必须为整数。")
             return
         if not targets:
-            messagebox.showwarning(
+            self._warn(
                 "参数错误",
                 "没有可生成的项目：请先设置“文件夹数量”，并在下方逐行填写名称"
                 "（或留空仅用序号）。")
@@ -481,6 +574,7 @@ class App(tk.Tk):
 
         overwrite = self.var_overwrite.get()
         created = skipped = 0
+        made = []                       # 本次真正新建的目录（撤回只针对这些）
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
@@ -503,18 +597,55 @@ class App(tk.Tk):
                 os.makedirs(path, exist_ok=True)
                 self._log(f"已创建文件夹：{base}/")
                 created += 1
+                made.append(path)
             except Exception as e:
                 self._log(f"创建失败：{base}/ ({e})")
 
         summary = f"\n完成：新建 {created} 个，跳过 {skipped} 个。"
         self._log(summary)
         self.open_btn.configure(state="normal")
-        messagebox.showinfo("完成", summary)
+        self._last_created = made
+        self.undo_btn.configure(state="normal" if made else "disabled")
+        self._info("完成", summary)
 
     def _open_dir(self):
         folder = self.var_dir.get().strip() or os.getcwd()
         if os.path.isdir(folder):
             os.startfile(folder)
+
+    def _undo_generate(self):
+        """撤回上次生成：只删除上次由本工具新建、且当前为空的文件夹。"""
+        paths = list(getattr(self, "_last_created", []))
+        if not paths:
+            self._warn("撤回", "没有可撤回的文件夹。")
+            return
+        shown = "\n".join("  " + os.path.basename(p) + "/" for p in paths[:12])
+        more = f"\n  …（共 {len(paths)} 个）" if len(paths) > 12 else ""
+        if not self._confirm(
+                "确认撤回",
+                "将删除上次由本工具新建的以下文件夹：\n"
+                "只删除空文件夹；若里面已有文件则跳过，不会误删内容。\n\n"
+                f"{shown}{more}"):
+            return
+
+        removed = kept = 0
+        for p in paths:
+            try:
+                os.rmdir(p)              # 仅空目录可删；非空抛 OSError，保护用户数据
+                removed += 1
+                self._log(f"已撤回：{os.path.basename(p)}/")
+            except FileNotFoundError:
+                kept += 1
+                self._log(f"未撤回（已不存在）：{os.path.basename(p)}/")
+            except OSError:
+                kept += 1
+                self._log(f"未撤回（非空）：{os.path.basename(p)}/")
+
+        self._last_created = []
+        self.undo_btn.configure(state="disabled")
+        summary = f"撤回完成：删除 {removed} 个，保留 {kept} 个（非空或已不存在）。"
+        self._log(summary)
+        self._info("撤回", summary)
 
     def _open_feed_dialog(self):
         """投喂 Token：微信 / 支付宝收款码（仿 V2Live 的可爱向弹窗）。"""
