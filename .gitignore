@@ -5,6 +5,8 @@ __pycache__/
 # PyInstaller 中间产物（dist/ 下的 exe 保留，供直接下载）
 build/
 *.spec
+# 例外：本项目用于极限精简的构建配置，需要入库
+!批量建文件夹.spec
 
 # 运行时数据：由 exe 自行生成，不入库
 templates.json
