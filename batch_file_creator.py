@@ -584,7 +584,13 @@ class App(tk.Tk):
         data.pop(name, None)
         if self._save_templates(data):
             self._refresh_template_list()
-            self._info("已删除", f"模板「{name}」已删除。")
+            # 删掉模板后，把该模板填进逐行名称的内容一并清掉（缓存同步清空），
+            # 否则下拉框已回到「— 选择模板 —」，名字却还留在界面上
+            self._names = [""] * len(self.name_entries)
+            for ent in self.name_entries:
+                ent.delete(0, "end")
+            self._update_preview()
+            self._info("已删除", f"模板「{name}」已删除，已填写的名称已清空。")
 
     # ---------------- 对话框（自绘，相对主窗口居中；Tk 的 messagebox 只会屏幕居中） ----------------
     def _dialog(self, title, message, kind="info", ask=False):
