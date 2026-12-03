@@ -67,7 +67,15 @@ a = Analysis(
         "turtle", "curses", "asyncio",
         "multiprocessing", "xml",
         "unicodedata",
-        # 注意：不要在此加入 urllib / encodings.idna
+        # v3：被条件导入顺带拖进来的"看起来像标准库自带"的重量级模块。
+        # 程序只做 os/json/shutil/tkinter，用不到打包/序列化/子进程/统计。
+        # 注意：zipfile 不能剔 —— PyInstaller 的 pyi_rth_inspect 运行钩子会
+        # import zipfile，剔掉后启动直接 ModuleNotFoundError（已实测）。
+        "tarfile", "pprint", "pickle",
+        "statistics", "subprocess", "py_compile",
+        "tracemalloc", "difflib", "getopt", "optparse",
+        "sqlite3", "shelve",
+        # 注意：不要在此加入 urllib / encodings.idna / linecache（traceback 依赖）
     ] + _drop_enc,
     noarchive=False,
     optimize=2,
@@ -81,24 +89,15 @@ _DROP_PREFIX = (
     "tcl8\\8.6\\http",           # Tcl HTTP 客户端包
     "tcl8\\8.5\\msgcat",         # 8.5 版消息目录（8.6 自带）
 )
-# 日 / 韩 / 繁体 / 冗余简体编码；只保留 cp936（已覆盖中文）
-_DROP_ENC_TCL = {
-    "big5.enc", "cns11643.enc", "cp949.enc", "cp950.enc",
-    "euc-jp.enc", "euc-kr.enc", "gb12345.enc",
-    "jis0208.enc", "jis0212.enc", "cp932.enc",
-    "macJapan.enc", "shiftjis.enc", "ksc5601.enc",
-    "gb2312.enc", "gb2312-raw.enc", "euc-cn.enc",
+# Tcl 编码表白名单：中文界面只需要 cp936 + UTF-8 + 拉丁回退，
+# 其余 mac*/iso8859-* 等 60 多个编码表（每个 ~0.5KB）一并剔掉。
+# 注意：Tk 在中文 Windows 上取的系统编码是 cp936，删了会乱码，务必保留。
+_KEEP_TCL_ENC = {
+    "ascii.enc", "cp936.enc", "cp1252.enc",
+    "iso8859-1.enc", "unicode.enc", "utf-8.enc",
 }
-# 非中英文消息目录（Tcl/Tk 对话框本地化，缺了自动回落英文）
-_DROP_MSG_LANG = {
-    "af.msg", "bg.msg", "ca.msg", "cs.msg", "da.msg", "de.msg", "el.msg",
-    "en_gb.msg", "eo.msg", "es.msg", "et.msg", "eu.msg", "fi.msg", "fr.msg",
-    "ga.msg", "gl.msg", "gv.msg", "hi.msg", "hr.msg", "hu.msg", "id.msg",
-    "is.msg", "it.msg", "ja.msg", "ko.msg", "lt.msg", "lv.msg", "mk.msg",
-    "mr.msg", "ms.msg", "nb.msg", "nl.msg", "nn.msg", "pl.msg", "pt.msg",
-    "pt_br.msg", "ro.msg", "ru.msg", "sk.msg", "sl.msg", "sr.msg", "sv.msg",
-    "ta.msg", "te.msg", "th.msg", "tr.msg", "uk.msg", "vi.msg", "zh_tw.msg",
-}
+# 消息目录（Tcl/Tk 对话框本地化）只留中英文，缺了会自动回落英文
+_KEEP_MSG = {"zh.msg", "zh_cn.msg", "en.msg"}
 _DROP_EXACT = {
     "_tk_data\\images\\logo.eps",   # Tk 内置 logo，未被使用
     "_tcl_data\\safe.tcl",          # 仅 safe interp 用，未被使用
@@ -113,9 +112,9 @@ def _keep(dest):
         if n.startswith(p):
             return False
     base = os.path.basename(n)
-    if n.startswith("_tcl_data\\encoding\\") and base in _DROP_ENC_TCL:
+    if n.startswith("_tcl_data\\encoding\\") and base not in _KEEP_TCL_ENC:
         return False
-    if ("\\msgs\\" in n or "\\msg\\" in n) and base in _DROP_MSG_LANG:
+    if ("\\msgs\\" in n or "\\msg\\" in n) and base not in _KEEP_MSG:
         return False
     return True
 

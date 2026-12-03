@@ -19,9 +19,12 @@
 
 import json
 import os
+import shutil
 import sys
+import time
+import traceback
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, simpledialog, ttk
 
 # 序号格式预设：下拉显示名 -> 模板串
 #   {n}   阿拉伯数字（可带格式如 {n:02d} 补零）
@@ -39,6 +42,21 @@ FORMAT_PRESETS = [
     ("(1) ", "({n}) "),
 ]
 FORMAT_MAP = {disp: tmpl for disp, tmpl in FORMAT_PRESETS}
+
+# ---- 配色 / 字体（扁平浅色，单一强调色）----
+BG      = "#EDF0F5"   # 窗口底
+CARD    = "#FFFFFF"   # 卡片底
+LINE    = "#DFE5EE"   # 分隔线 / 卡片描边
+TEXT    = "#1F2A37"
+MUTED   = "#78849A"
+ACCENT  = "#2B6CF6"
+ACCENT2 = "#1D57D6"
+OK      = "#0E9F6E"
+
+FONT   = ("Microsoft YaHei UI", 9)
+FONT_B = ("Microsoft YaHei UI", 9, "bold")
+FONT_S = ("Microsoft YaHei UI", 8)
+MONO   = ("Consolas", 9)
 
 
 def sanitize(text: str) -> str:
@@ -97,7 +115,7 @@ def _asset_path(name: str):
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, base_dir=None):
         super().__init__()
         self.withdraw()               # 先隐藏：构建并定位后再显示，避免左上角闪一下
         self.title("批量建文件夹工具")
@@ -106,24 +124,35 @@ class App(tk.Tk):
         self.target_dir = os.getcwd()
 
         # 模板存储路径：跟随 exe（便携）；开发模式下跟随脚本
-        if getattr(sys, "frozen", False):
+        if base_dir:                  # 自检用：可把配置目录指到临时目录
+            self.base_dir = base_dir
+        elif getattr(sys, "frozen", False):
             self.base_dir = os.path.dirname(sys.executable)
         else:
             self.base_dir = os.path.dirname(os.path.abspath(__file__))
         self.templates_path = os.path.join(self.base_dir, "templates.json")
+        # 撤回记录落盘：重启程序后「撤回上次」依然可用
+        self.undo_path = os.path.join(self.base_dir, "undo.json")
 
         # 逐行名称输入框集合；_names 是名称的持久缓存，
         # 避免分步修改「数量」时中间态重建把已填内容丢掉
         self.name_entries = []
         self._names = []
-        self._last_created = []        # 最近一次生成实际新建的绝对路径，供「撤回」用
+        self._last_created = self._load_undo()   # 最近一次生成新建的绝对路径
 
         self._build_vars()
         self._build_ui()
         self._set_icon()
+        # 有历史记录：先把按钮点亮，再重建列表（rebuild_rows 不会动按钮状态）
+        self.undo_btn.configure(
+            state="normal" if self._last_created else "disabled")
         self.rebuild_rows()
         self._refresh_template_list()
         self._update_preview()         # 首屏即显示示例（原来要改动参数才出现）
+        self._log("就绪：填好名称后点「生成文件夹」，建错了点「撤回上次」。")
+        if self._last_created:
+            self._log("上次生成的 %d 个文件夹仍可「撤回上次」。"
+                      % len(self._last_created))
         self._center_and_show()        # 定位到屏幕中央后再显示
 
     # ---------------- 居中 ----------------
@@ -132,7 +161,9 @@ class App(tk.Tk):
         w, h = self.winfo_reqwidth(), self.winfo_reqheight()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         px = max((sw - w) // 2, 0)
-        py = max((sh - h) // 2, 0)
+        py = max((sh - h) // 3, 0)          # 略偏上，观感更稳
+        self.minsize(440, max(h - 120, 470))
+        self.resizable(True, True)          # 允许拉大窗口，名称列表会跟着长
         self.geometry(f"{w}x{h}+{px}+{py}")
         self.deiconify()
 
@@ -165,98 +196,186 @@ class App(tk.Tk):
                                              self._update_preview()))
 
     # ---------------- 界面 ----------------
+    def _setup_style(self):
+        """统一 ttk 外观：clam 主题 + 扁平卡片 + 单一强调色。"""
+        st = ttk.Style(self)
+        try:
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        self.configure(bg=BG)
+        st.configure(".", background=CARD, foreground=TEXT, font=FONT,
+                     borderwidth=0, focuscolor=CARD)
+        st.configure("Bg.TFrame", background=BG)
+        st.configure("Card.TFrame", background=CARD)
+        st.configure("TLabel", background=CARD, foreground=TEXT, font=FONT)
+        st.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=FONT_S)
+        st.configure("Head.TLabel", background=CARD, foreground=TEXT, font=FONT_B)
+        st.configure("Hint.TLabel", background=CARD, foreground=OK, font=FONT_S)
+        st.configure("Prefix.TLabel", background=CARD, foreground=MUTED,
+                     font=MONO, anchor="e")
+
+        st.configure("TEntry", fieldbackground="#FFFFFF", foreground=TEXT,
+                     bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                     insertcolor=TEXT, padding=(6, 4), relief="flat")
+        st.map("TEntry",
+               bordercolor=[("focus", ACCENT)],
+               lightcolor=[("focus", ACCENT)],
+               darkcolor=[("focus", ACCENT)])
+
+        st.configure("TCombobox", padding=(6, 3), fieldbackground="#FFFFFF",
+                     background="#FFFFFF", foreground=TEXT, arrowcolor=MUTED,
+                     bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                     selectbackground="#FFFFFF", selectforeground=TEXT)
+        st.map("TCombobox",
+               bordercolor=[("focus", ACCENT)],
+               fieldbackground=[("readonly", "#FFFFFF")],
+               selectbackground=[("readonly", "#FFFFFF")],
+               selectforeground=[("readonly", TEXT)])
+
+        st.configure("TButton", padding=(11, 4), background="#F2F5F9",
+                     foreground=TEXT, bordercolor=LINE, lightcolor="#F2F5F9",
+                     darkcolor=LINE, font=FONT, relief="flat", focusthickness=0)
+        st.map("TButton",
+               background=[("pressed", "#E2E8F0"), ("active", "#E8EDF4")],
+               lightcolor=[("pressed", "#E2E8F0"), ("active", "#E8EDF4")],
+               bordercolor=[("active", "#C7D2E0")])
+
+        st.configure("Accent.TButton", padding=(18, 5), background=ACCENT,
+                     foreground="#FFFFFF", font=FONT_B, bordercolor=ACCENT,
+                     lightcolor=ACCENT, darkcolor=ACCENT)
+        st.map("Accent.TButton",
+               background=[("pressed", "#1A46AC"), ("active", ACCENT2),
+                           ("disabled", "#B7C6E4")],
+               lightcolor=[("pressed", "#1A46AC"), ("active", ACCENT2),
+                           ("disabled", "#B7C6E4")],
+               foreground=[("disabled", "#F4F7FC")])
+
+        st.configure("Ghost.TButton", padding=(8, 3), background=CARD,
+                     foreground=MUTED, font=FONT_S, bordercolor=CARD,
+                     lightcolor=CARD, darkcolor=CARD)
+        st.map("Ghost.TButton",
+               background=[("active", "#F1F5F9")],
+               lightcolor=[("active", "#F1F5F9")],
+               foreground=[("active", TEXT)])
+
+        st.configure("TCheckbutton", background=CARD, foreground=MUTED,
+                     font=FONT_S, focuscolor=CARD, indicatorcolor="#FFFFFF")
+        st.map("TCheckbutton",
+               background=[("active", CARD)],
+               indicatorcolor=[("selected", ACCENT), ("active", "#E8EEF7")],
+               foreground=[("active", TEXT)])
+
+        st.configure("Vertical.TScrollbar", background="#DCE3EC",
+                     troughcolor="#F6F8FB", bordercolor="#F6F8FB",
+                     arrowcolor=MUTED, relief="flat", arrowsize=11, width=9)
+        st.map("Vertical.TScrollbar", background=[("active", "#C3CEDC")])
+
+    def _card(self, parent, row, pady=(0, 8)):
+        """1px 描边 + 内边距的白卡片，返回可放内容的 inner frame。"""
+        wrap = tk.Frame(parent, bg=LINE, bd=0, highlightthickness=0)
+        wrap.grid(row=row, column=0, sticky="nsew", pady=pady)
+        inner = ttk.Frame(wrap, style="Card.TFrame", padding=(10, 8))
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        return inner
+
     def _build_ui(self):
-        pad = {"padx": 8, "pady": 4}
-        frm = ttk.Frame(self)
-        frm.pack(fill="both", expand=True, padx=12, pady=12)
+        self._setup_style()
 
-        frm.columnconfigure(1, weight=1)
+        root = ttk.Frame(self, style="Bg.TFrame", padding=(11, 9, 11, 9))
+        root.pack(fill="both", expand=True)
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(2, weight=1)      # 名称列表吃掉多余高度
 
-        # 1) 目标文件夹
-        ttk.Label(frm, text="目标文件夹：").grid(row=0, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.var_dir).grid(
-            row=0, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览...", command=self._browse).grid(
-            row=0, column=3, sticky="e", **pad)
+        # ---- 1) 目标文件夹 ----
+        c1 = self._card(root, 0)
+        c1.columnconfigure(1, weight=1)
+        ttk.Label(c1, text="保存到", style="Muted.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(0, 8))
+        ttk.Entry(c1, textvariable=self.var_dir).grid(row=0, column=1, sticky="ew")
+        ttk.Button(c1, text="浏览…", command=self._browse).grid(
+            row=0, column=2, sticky="e", padx=(8, 0))
 
-        # 2) 数量 / 起始序号
-        ttk.Label(frm, text="文件夹数量：").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.var_count, width=12).grid(
-            row=1, column=1, sticky="w", **pad)
-        ttk.Label(frm, text="起始序号：").grid(row=1, column=2, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.var_start, width=12).grid(
-            row=1, column=3, sticky="w", **pad)
-
-        # 3) 序号格式（样式预设）
-        ttk.Label(frm, text="序号格式：").grid(row=2, column=0, sticky="w", **pad)
-        ttk.Combobox(frm, textvariable=self.var_format,
+        # ---- 2) 命名规则 ----
+        c2 = self._card(root, 1)
+        ttk.Label(c2, text="数量", style="Muted.TLabel").grid(row=0, column=0, padx=(0, 6))
+        ttk.Entry(c2, textvariable=self.var_count, width=5,
+                  justify="center").grid(row=0, column=1)
+        ttk.Label(c2, text="起始", style="Muted.TLabel").grid(row=0, column=2, padx=(16, 6))
+        ttk.Entry(c2, textvariable=self.var_start, width=5,
+                  justify="center").grid(row=0, column=3)
+        ttk.Label(c2, text="格式", style="Muted.TLabel").grid(row=0, column=4, padx=(16, 6))
+        ttk.Combobox(c2, textvariable=self.var_format,
                      values=[d for d, _ in FORMAT_PRESETS],
-                     state="readonly", width=12).grid(
-            row=2, column=1, sticky="w", **pad)
+                     state="readonly", width=9).grid(row=0, column=5, sticky="w")
 
-        # 4) 实时示例
         self.preview_var = tk.StringVar(value="")
-        ttk.Label(frm, textvariable=self.preview_var, foreground="#1a7f37").grid(
-            row=3, column=0, columnspan=4, sticky="w", **pad)
+        ttk.Label(c2, textvariable=self.preview_var, style="Hint.TLabel").grid(
+            row=1, column=0, columnspan=7, sticky="w", pady=(5, 0))
 
-        # 5) 参数模板（用户自建，无内置预设）
-        ttk.Label(frm, text="参数模板：").grid(row=4, column=0, sticky="w", **pad)
-        self.template_cb = ttk.Combobox(frm, textvariable=self.var_template,
-                                        state="readonly", width=14)
-        self.template_cb.grid(row=4, column=1, sticky="w", **pad)
+        pad_t = {"pady": (7, 0)}
+        ttk.Label(c2, text="模板", style="Muted.TLabel").grid(
+            row=2, column=0, padx=(0, 6), sticky="w", **pad_t)
+        self.template_cb = ttk.Combobox(c2, textvariable=self.var_template,
+                                        state="readonly", width=15)
+        self.template_cb.grid(row=2, column=1, columnspan=3, sticky="w", **pad_t)
         self.template_cb.bind("<<ComboboxSelected>>", self._on_template_selected)
-        ttk.Button(frm, text="保存模板", command=self._save_current_as_template).grid(
-            row=4, column=2, sticky="w", padx=4)
-        ttk.Button(frm, text="删除模板", command=self._delete_template).grid(
-            row=4, column=3, sticky="w", padx=4)
+        ttk.Button(c2, text="保存", command=self._save_current_as_template).grid(
+            row=2, column=4, sticky="w", padx=(10, 0), **pad_t)
+        ttk.Button(c2, text="删除", command=self._delete_template).grid(
+            row=2, column=5, sticky="w", padx=(6, 0), **pad_t)
 
-        # 6) 覆盖选项
-        ttk.Checkbutton(frm, text="覆盖已存在的同名文件夹",
-                        variable=self.var_overwrite).grid(
-            row=5, column=0, columnspan=4, sticky="w", **pad)
-
-        # 7) 逐行列表（可滚动）
+        # ---- 3) 文件夹名称（可滚动，吃掉剩余高度）----
+        c3 = self._card(root, 2, pady=(0, 8))
+        c3.columnconfigure(0, weight=1)
+        c3.rowconfigure(1, weight=1)
+        head = ttk.Frame(c3, style="Card.TFrame")
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
+        ttk.Label(head, text="文件夹名称", style="Head.TLabel").pack(side="left")
         self.rows_info = tk.StringVar(value="")
-        ttk.Label(frm, textvariable=self.rows_info).grid(
-            row=6, column=0, columnspan=4, sticky="w", **pad)
+        ttk.Label(head, textvariable=self.rows_info, style="Muted.TLabel").pack(
+            side="left", padx=(8, 0))
+        ttk.Checkbutton(head, text="覆盖同名文件夹",
+                        variable=self.var_overwrite).pack(side="right")
 
-        self.rows_canvas = tk.Canvas(frm, height=200, borderwidth=1,
-                                     relief="sunken")
-        self.rows_canvas.grid(row=7, column=0, columnspan=4, sticky="nsew",
-                              padx=8, pady=4)
-        self.rows_scroll = ttk.Scrollbar(frm, orient="vertical",
+        self.rows_canvas = tk.Canvas(c3, height=168, bg=CARD, bd=0,
+                                     highlightthickness=0)
+        self.rows_canvas.grid(row=1, column=0, sticky="nsew")
+        self.rows_scroll = ttk.Scrollbar(c3, orient="vertical",
                                          command=self.rows_canvas.yview)
-        self.rows_scroll.grid(row=7, column=4, sticky="ns", pady=4)
+        self.rows_scroll.grid(row=1, column=1, sticky="ns", padx=(6, 0))
         self.rows_canvas.configure(yscrollcommand=self.rows_scroll.set)
-        self.rows_frame = ttk.Frame(self.rows_canvas)
+        self.rows_frame = ttk.Frame(self.rows_canvas, style="Card.TFrame")
         self.rows_window = self.rows_canvas.create_window(
             (0, 0), window=self.rows_frame, anchor="nw")
         self.rows_canvas.bind("<Configure>", self._on_canvas_configure)
-        self.rows_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.rows_canvas.bind("<MouseWheel>", self._on_mousewheel)
 
-        # 8) 按钮行
-        btn_row = ttk.Frame(frm)
-        btn_row.grid(row=8, column=0, columnspan=4, sticky="ew", pady=6)
-        ttk.Button(btn_row, text="生成", command=self._generate).pack(
-            side="left", padx=(0, 8))
-        self.undo_btn = ttk.Button(btn_row, text="撤回上次",
+        # ---- 4) 操作栏 ----
+        bar = ttk.Frame(root, style="Bg.TFrame")
+        bar.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        ttk.Button(bar, text="生成文件夹", style="Accent.TButton", width=10,
+                   command=self._generate).pack(side="left")
+        self.undo_btn = ttk.Button(bar, text="撤回上次", width=9,
                                    command=self._undo_generate, state="disabled")
-        self.undo_btn.pack(side="left")
-        self.open_btn = ttk.Button(btn_row, text="打开目标文件夹",
+        self.undo_btn.pack(side="left", padx=(8, 0))
+        self.open_btn = ttk.Button(bar, text="打开目录", width=9,
                                    command=self._open_dir, state="disabled")
-        self.open_btn.pack(side="left", padx=(8, 0))
+        self.open_btn.pack(side="left", padx=(6, 0))
         # 投喂作者入口（仿同作者其他项目的常驻按钮，README 不体现）
-        feed_btn = ttk.Button(btn_row, text="投喂作者 (๑´ㅂ`๑)",
-                              command=self._open_feed_dialog)
-        feed_btn.pack(side="right", padx=(8, 0))
+        ttk.Button(bar, text="投喂作者 (๑´ㅂ`๑)", style="Ghost.TButton",
+                   command=self._open_feed_dialog).pack(side="right")
 
-        # 9) 日志
-        ttk.Label(frm, text="运行日志：").grid(row=9, column=0, sticky="w", **pad)
-        self.log = tk.Text(frm, height=7, width=60, state="disabled")
-        self.log.grid(row=10, column=0, columnspan=4, sticky="ew", pady=4)
-        self.log.configure(font=("Consolas", 9))
-
-        frm.rowconfigure(7, weight=1)
+        # ---- 5) 日志 ----
+        c4 = self._card(root, 4, pady=(0, 0))
+        c4.columnconfigure(0, weight=1)
+        ttk.Label(c4, text="运行日志", style="Muted.TLabel").grid(
+            row=0, column=0, sticky="w", pady=(0, 4))
+        self.log = tk.Text(c4, height=4, width=1, state="disabled", bd=0,
+                           bg="#F7F9FC", fg="#4A5567", font=MONO, padx=8, pady=6,
+                           wrap="char", highlightthickness=0, insertwidth=0,
+                           relief="flat", cursor="arrow")
+        self.log.grid(row=1, column=0, sticky="ew")
 
     # ---------------- 逐行列表 ----------------
     def _on_canvas_configure(self, event):
@@ -264,9 +383,29 @@ class App(tk.Tk):
         # 否则 Entry 的 fill=x 会把内容撑出卡片右边界。
         self.rows_canvas.itemconfig(self.rows_window, width=event.width)
         self.rows_frame.configure(width=event.width)
+        self._sync_scrollbar()
+
+    def _sync_scrollbar(self):
+        """按「内容是否真的溢出」显示 / 隐藏滚动条（窗口变高变矮都跟着变）。"""
+        need = self.rows_frame.winfo_reqheight() > self.rows_canvas.winfo_height()
+        shown = bool(self.rows_scroll.grid_info())
+        if need and not shown:
+            self.rows_scroll.grid()
+        elif not need and shown:
+            self.rows_scroll.grid_remove()
 
     def _on_mousewheel(self, event):
-        self.rows_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        # 只在指针位于名称列表内时滚动，避免劫持日志区 / 其它控件的滚轮
+        w = None
+        try:
+            w = event.widget
+        except Exception:
+            w = None
+        while w is not None:
+            if w is self.rows_canvas or w is self.rows_frame:
+                self.rows_canvas.yview_scroll(int(-event.delta / 120), "units")
+                return
+            w = getattr(w, "master", None)
 
     def rebuild_rows(self):
         # 先把当前控件的值同步回持久缓存（按索引覆盖、只增不减）。
@@ -294,20 +433,28 @@ class App(tk.Tk):
         for i in range(count):
             n = start + i
             prefix = format_prefix(n, tmpl)
-            row = ttk.Frame(self.rows_frame)
-            row.pack(fill="x", padx=2, pady=2)
-            # 序号前缀紧贴内容，左不留空；输入框占满剩余宽度且不溢出
-            ttk.Label(row, text=prefix, anchor="w").pack(
-                side="left", padx=(0, 6))
+            row = ttk.Frame(self.rows_frame, style="Card.TFrame")
+            row.grid(row=i, column=0, sticky="ew", pady=2)
+            row.columnconfigure(1, weight=1)
+            # 序号前缀定宽右对齐：不同位数 / 中文数字也能和输入框对齐
+            ttk.Label(row, text=prefix, style="Prefix.TLabel", width=6).grid(
+                row=0, column=0, sticky="e", padx=(2, 8))
             ent = ttk.Entry(row)
             if i < len(self._names):
                 ent.insert(0, self._names[i])
-            ent.pack(side="left", fill="x", expand=True)
+            ent.grid(row=0, column=1, sticky="ew")
             self.name_entries.append(ent)
 
-        self.rows_info.set(
-            f"共 {count} 个文件夹（右侧填写名称，留空则仅用序号）")
+        self.rows_frame.columnconfigure(0, weight=1)
+        self.rows_info.set(f"共 {count} 项 · 留空则只用序号")
         self.rows_canvas.configure(scrollregion=self.rows_canvas.bbox("all"))
+        # 行数少时画布跟着变矮：3 行就只占 3 行的高度，不留大片空白；
+        # 行数多时才出现滚动条（不需要滚动时把滚动条藏掉，输入框更宽）
+        vis = max(3, min(count, 8))
+        self.rows_canvas.configure(height=vis * 33 + 4)
+        # 滚动条按「实际有没有溢出」决定显隐（窗口被固定得比内容矮时也要能滚）
+        self.update_idletasks()
+        self._sync_scrollbar()
 
     # ---------------- 模板存取（仅用户自建） ----------------
     def _load_templates(self) -> dict:
@@ -447,13 +594,14 @@ class App(tk.Tk):
             dlg.destroy()
 
         if ask:
-            ttk.Button(btns, text="是", width=8, command=_ok).pack(
-                side="right", padx=(8, 0))
+            # Windows 中文习惯：是 在左、否 在右（pack right 时先放的靠最右）
             ttk.Button(btns, text="否", width=8, command=dlg.destroy).pack(
-                side="right")
+                side="right", padx=(8, 0))
+            ttk.Button(btns, text="是", width=8, style="Accent.TButton",
+                       command=_ok).pack(side="right")
         else:
-            ttk.Button(btns, text="确定", width=8, command=dlg.destroy).pack(
-                side="right")
+            ttk.Button(btns, text="确定", width=8, style="Accent.TButton",
+                       command=dlg.destroy).pack(side="right")
 
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         dlg.bind("<Return>", lambda e: _ok() if ask else dlg.destroy())
@@ -484,6 +632,39 @@ class App(tk.Tk):
 
     def _confirm(self, title, msg):
         return self._dialog(title, msg, "ask", ask=True)
+
+    # ---------------- 撤回记录（落盘，重启后仍可撤回） ----------------
+    def _load_undo(self) -> list:
+        try:
+            with open(self.undo_path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+        except Exception:
+            return []
+        paths = [p for p in (data.get("created") or [])
+                 if isinstance(p, str) and os.path.isdir(p)]
+        if not paths:
+            try:
+                os.remove(self.undo_path)   # 目录都被删掉了，记录没意义
+            except Exception:
+                pass
+        return paths
+
+    def _save_undo(self, paths):
+        try:
+            with open(self.undo_path, "w", encoding="utf-8") as f:
+                json.dump({"created": paths, "ts": time.time()},
+                          f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass                        # 记录失败不影响生成
+
+    def _clear_undo(self):
+        self._last_created = []
+        try:
+            if os.path.exists(self.undo_path):
+                os.remove(self.undo_path)
+        except Exception:
+            pass
+        self.undo_btn.configure(state="disabled")
 
     # ---------------- 交互 ----------------
     def _browse(self):
@@ -587,7 +768,10 @@ class App(tk.Tk):
         # 否则重复生成会把按钮熄灭，用户会以为「撤回没反应」
         if made:
             self._last_created = made
+            self._save_undo(made)
         self.undo_btn.configure(state="normal" if self._last_created else "disabled")
+        if not made:
+            summary += "\n（本次没有新建文件夹，撤回仍指向更早的那一批）"
         self._info("完成", summary)
 
     def _open_dir(self):
@@ -596,38 +780,55 @@ class App(tk.Tk):
             os.startfile(folder)
 
     def _undo_generate(self):
-        """撤回上次生成：只删除上次由本工具新建、且当前为空的文件夹。"""
-        paths = list(getattr(self, "_last_created", []))
+        """撤回上次生成：删除上次由本工具新建的文件夹（默认只删空的）。"""
+        paths = [p for p in getattr(self, "_last_created", []) if os.path.isdir(p)]
         if not paths:
-            self._warn("撤回", "没有可撤回的文件夹。")
+            self._clear_undo()
+            self._warn("撤回", "没有可撤回的文件夹。\n"
+                        "（上次生成的目录可能已经被手动删除或移走了）")
             return
-        shown = "\n".join("  " + os.path.basename(p) + "/" for p in paths[:12])
-        more = f"\n  …（共 {len(paths)} 个）" if len(paths) > 12 else ""
+
+        shown = "\n".join("  • " + os.path.basename(p) for p in paths[:10])
+        more = f"\n  … 等共 {len(paths)} 个" if len(paths) > 10 else ""
         if not self._confirm(
                 "确认撤回",
-                "将删除上次由本工具新建的以下文件夹：\n"
-                "只删除空文件夹；若里面已有文件则跳过，不会误删内容。\n\n"
+                f"删除上次新建的 {len(paths)} 个文件夹？\n"
+                "默认只删空文件夹，里面已有文件的会先跳过。\n\n"
                 f"{shown}{more}"):
             return
 
-        removed = kept = 0
+        removed = 0
+        blocked = []
         for p in paths:
             try:
                 os.rmdir(p)              # 仅空目录可删；非空抛 OSError，保护用户数据
                 removed += 1
                 self._log(f"已撤回：{os.path.basename(p)}/")
             except FileNotFoundError:
-                kept += 1
-                self._log(f"未撤回（已不存在）：{os.path.basename(p)}/")
+                self._log(f"已不存在：{os.path.basename(p)}/")
             except OSError:
-                kept += 1
-                self._log(f"未撤回（非空）：{os.path.basename(p)}/")
+                blocked.append(p)
+                self._log(f"保留（非空）：{os.path.basename(p)}/")
 
-        self._last_created = []
-        self.undo_btn.configure(state="disabled")
-        summary = f"撤回完成：删除 {removed} 个，保留 {kept} 个（非空或已不存在）。"
+        if blocked:
+            names = "\n".join("  • " + os.path.basename(p) for p in blocked[:10])
+            more2 = f"\n  … 等共 {len(blocked)} 个" if len(blocked) > 10 else ""
+            if self._confirm(
+                    "文件夹不是空的",
+                    f"有 {len(blocked)} 个文件夹里已经有文件：\n\n{names}{more2}\n\n"
+                    "要连里面的内容一起删掉吗？\n（会真的删除文件，无法恢复）"):
+                for p in blocked:
+                    try:
+                        shutil.rmtree(p)
+                        removed += 1
+                        self._log(f"已连同内容删除：{os.path.basename(p)}/")
+                    except Exception as e:
+                        self._log(f"删除失败：{os.path.basename(p)}/ ({e})")
+
+        self._clear_undo()
+        summary = f"撤回完成：共删除 {removed} 个文件夹。"
         self._log(summary)
-        self._info("撤回", summary)
+        self._info("撤回完成", summary)
 
     def _open_feed_dialog(self):
         """投喂 Token：微信 / 支付宝收款码（仿 V2Live 的可爱向弹窗）。"""
@@ -691,7 +892,106 @@ class App(tk.Tk):
         dlg.grab_set()
 
 
+def _selftest(out_path):
+    """无交互自检：打包成 exe 后用它验证「生成 / 撤回 / 记录落盘」全链路。
+
+    用法：批量建文件夹.exe --selftest 结果.txt
+    """
+    import tempfile
+    lines = []
+    state = {"ok": True}
+
+    def step(name, cond, extra=""):
+        good = bool(cond)
+        state["ok"] = state["ok"] and good
+        lines.append(("OK   " if good else "FAIL ") + name +
+                     (f"   [{extra}]" if extra != "" else ""))
+
+    def quiet(app):
+        app._info = lambda *a, **k: None
+        app._warn = lambda *a, **k: None
+        app._error = lambda *a, **k: None
+        app._confirm = lambda *a, **k: True
+
+    try:
+        root = tempfile.mkdtemp(prefix="bcf_selftest_")
+        work = os.path.join(root, "work")
+        os.makedirs(work, exist_ok=True)
+
+        def new_app():
+            app = App(base_dir=root)
+            app.withdraw()
+            app.var_dir.set(work)
+            quiet(app)
+            return app
+
+        app = new_app()
+        app.var_count.set("3")
+        app.update_idletasks()
+        for i, ent in enumerate(app.name_entries):
+            ent.insert(0, "测试%d" % (i + 1))
+        app._generate()
+        made = [os.path.join(work, "1_测试1"),
+                os.path.join(work, "2_测试2"),
+                os.path.join(work, "3_测试3")]
+        step("生成 3 个文件夹", all(os.path.isdir(p) for p in made))
+        step("撤回按钮已点亮", str(app.undo_btn.cget("state")) == "normal")
+        step("撤回记录已落盘", os.path.isfile(app.undo_path))
+        app.destroy()
+
+        # 模拟重启：新实例应能载入上一轮的撤回记录
+        app = new_app()
+        step("重启后载入撤回记录",
+             len(app._last_created) == 3, len(app._last_created))
+        app._undo_generate()
+        step("重启后撤回成功", all(not os.path.isdir(p) for p in made))
+        step("撤回记录已清除", not os.path.exists(app.undo_path))
+
+        # 非空文件夹：默认只删空的，二次确认拒绝后再检查目录还在
+        app.var_count.set("1")
+        app.update_idletasks()
+        app.name_entries[0].insert(0, "有货")
+        app._generate()
+        keep = os.path.join(work, "1_有货")
+        with open(os.path.join(keep, "a.txt"), "w", encoding="utf-8") as f:
+            f.write("x")
+        answers = [True, False]          # 撤回=同意；「连内容一起删」=拒绝
+        app._confirm = lambda *a, **k: answers.pop(0) if answers else False
+        app._undo_generate()
+        step("非空文件夹被保护", os.path.isdir(keep))
+        app.destroy()
+
+        # 模板与格式
+        step("序号格式 01_ 正确", format_prefix(3, FORMAT_MAP["01_"]) == "03_")
+        step("序号格式 第1章 正确",
+             format_prefix(2, FORMAT_MAP["第1章 "]) == "第2章 ")
+        app = new_app()
+        cfg = {"count": 2, "start": 5, "format": "一、", "names": ["a", "b"],
+               "overwrite": True, "dir": work}
+        step("模板可保存", app._save_templates({"t": cfg}))
+        step("模板可读取", app._load_templates().get("t", {}).get("count") == 2)
+        app._apply_config(cfg)
+        step("模板可套用",
+             [e.get() for e in app.name_entries] == ["a", "b"])
+        app.destroy()
+
+        shutil.rmtree(root, ignore_errors=True)
+    except Exception:
+        state["ok"] = False
+        lines.append("FAIL 自检抛异常：\n" + traceback.format_exc())
+
+    lines.append("RESULT: " + ("PASS" if state["ok"] else "FAIL"))
+    try:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception:
+        pass
+    return 0 if state["ok"] else 1
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        sys.exit(_selftest(sys.argv[2]))
     app = App()
     app.mainloop()
 
